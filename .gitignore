@@ -1,0 +1,21 @@
+# Ambiente virtual e caches do Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Arquivos ocultos em geral (configurações de editor, IA, ferramentas)
+.*
+!.gitignore
+
+# Arquivos de assistentes de IA
+CLAUDE.md
+AGENTS.md
+GEMINI.md
+
+# Configuração local do mise
+mise.local.toml
