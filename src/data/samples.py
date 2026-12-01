@@ -24,6 +24,7 @@ OVERLAPPING = Sample(
     patterns=("a", "ab", "bab", "bc", "bca", "c", "caa"),
     text="abccab",
 )
-"""Exemplo comum em livros-texto, com cadeias de falha e de saída longas."""
+"""Exemplo do verbete "Aho–Corasick algorithm" da Wikipédia em inglês, com
+cadeias de falha e de saída longas."""
 
 SAMPLES: dict[str, Sample] = {"classico": CLASSIC, "sobreposicao": OVERLAPPING}
