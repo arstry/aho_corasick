@@ -3,12 +3,32 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Iterator
+from dataclasses import dataclass
 
+from .construction import (
+    FailureObserver,
+    FailureRecorder,
+    FailureStep,
+    InsertionRecorder,
+    InsertionStep,
+    TrieObserver,
+)
 from .failure import ConstructionStats, FailureLinkBuilder
 from .match import Match
 from .observers import CompositeObserver, SearchObserver, TraceRecorder, TraceStep
 from .searcher import Searcher
 from .trie import Trie
+
+
+@dataclass(frozen=True, slots=True)
+class StepByStepTrace:
+    """Registro completo das três fases para um texto."""
+
+    insertion: list[InsertionStep]
+    failure: list[FailureStep]
+    bfs_order: list[int]
+    search: list[TraceStep]
+    matches: list[Match]
 
 
 class AhoCorasick:
@@ -17,10 +37,11 @@ class AhoCorasick:
     Reúne as quatro operações do algoritmo, cada uma delegada a um
     colaborador com responsabilidade única:
 
-    1. ``add_pattern``/``add_patterns``: monta a trie dos padrões (``Trie``);
+    1. ``add_pattern``/``add_patterns``: monta a trie dos padrões (``Trie``,
+       com a função goto em matriz numpy);
     2. ``build``: calcula as ligações de falha em largura (``FailureLinkBuilder``);
     3. ``search``: busca em O(n + m + z) (``Searcher``);
-    4. ``step_by_step``: executa a busca registrando cada passo (``TraceRecorder``).
+    4. ``step_by_step``: refaz as três fases registrando cada passo.
 
     Exemplo::
 
@@ -33,25 +54,30 @@ class AhoCorasick:
         patterns: Iterable[str] = (),
         failure_builder: FailureLinkBuilder | None = None,
     ) -> None:
-        self._trie = Trie()
         self._failure_builder = failure_builder or FailureLinkBuilder()
-        self._searcher = Searcher(self._trie)
-        self._stats: ConstructionStats | None = None
+        self._reset()
         self.add_patterns(patterns)
 
+    def _reset(self) -> None:
+        self._trie = Trie()
+        self._searcher = Searcher(self._trie)
+        self._stats: ConstructionStats | None = None
+
     # 1. Trie dos padrões -------------------------------------------------
-    def add_pattern(self, pattern: str) -> int:
+    def add_pattern(self, pattern: str, observer: TrieObserver | None = None) -> int:
         """Insere um padrão. Invalida as ligações de falha já calculadas."""
         self._stats = None
-        return self._trie.insert(pattern)
+        return self._trie.insert(pattern, observer)
 
-    def add_patterns(self, patterns: Iterable[str]) -> list[int]:
-        return [self.add_pattern(p) for p in patterns]
+    def add_patterns(
+        self, patterns: Iterable[str], observer: TrieObserver | None = None
+    ) -> list[int]:
+        return [self.add_pattern(p, observer) for p in patterns]
 
     # 2. Ligações de falha ------------------------------------------------
-    def build(self) -> ConstructionStats:
-        """Calcula f(s) e as ligações de saída. Custo O(m)."""
-        self._stats = self._failure_builder.build(self._trie)
+    def build(self, observer: FailureObserver | None = None) -> ConstructionStats:
+        """Calcula f(s) e as ligações de saída. Custo O(m · σ)."""
+        self._stats = self._failure_builder.build(self._trie, observer)
         return self._stats
 
     # 3. Busca ------------------------------------------------------------
@@ -68,12 +94,31 @@ class AhoCorasick:
     # 4. Passo a passo ----------------------------------------------------
     def step_by_step(
         self, text: str, observer: SearchObserver | None = None
-    ) -> list[TraceStep]:
-        """Executa a busca e devolve o registro de cada caractere processado."""
+    ) -> StepByStepTrace:
+        """Reconstrói o autômato do zero registrando inserção, falhas e busca.
+
+        A inserção é determinística (mesma ordem de padrões), então o
+        autômato final é idêntico ao anterior, com os mesmos ids de estado.
+        """
+        patterns = list(self._trie.patterns)
+        self._reset()
+
+        insertion = InsertionRecorder()
+        self.add_patterns(patterns, insertion)
+
+        failure = FailureRecorder()
+        self.build(failure)
+
         recorder = TraceRecorder()
         combined = recorder if observer is None else CompositeObserver(recorder, observer)
-        self.search(text, combined)
-        return recorder.steps
+        matches = self.search(text, combined)
+        return StepByStepTrace(
+            insertion=insertion.steps,
+            failure=failure.steps,
+            bfs_order=failure.bfs_order,
+            search=recorder.steps,
+            matches=matches,
+        )
 
     # Consultas -----------------------------------------------------------
     @property

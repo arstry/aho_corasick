@@ -9,7 +9,7 @@ from pathlib import Path
 import pandas as pd
 
 from src.core import AhoCorasick
-from src.data import SAMPLES
+from src.data import find_sample, sample_keys
 from src.utils import AutomatonReport, ComplexityAnalyzer
 
 
@@ -29,27 +29,36 @@ class CommandLineApp:
 
     # Comandos ------------------------------------------------------------
     def example(self, args: argparse.Namespace) -> int:
-        sample = SAMPLES[getattr(args, "amostra", "classico")]
+        sample = find_sample(getattr(args, "amostra", "classico"))
         automaton = AhoCorasick(sample.patterns)
-        stats = automaton.build()
+        trace = automaton.step_by_step(sample.text)
+        stats = automaton.construction_stats
         report = AutomatonReport(automaton.trie)
 
         self._title(f"Exemplo: {sample.name}")
         print(f"Padrões: {list(sample.patterns)}")
         print(f'Texto:   "{sample.text}"')
 
-        self._title("1) Trie dos padrões, ligações de falha (BFS) e saídas")
-        print(report.states().to_string())
-        print(f"\nOrdem da BFS: {stats.bfs_order}")
+        self._title("1) Inserção dos padrões na trie (função goto)")
+        print(report.insertion(trace.insertion).to_string(index=False))
+
+        rows, sigma = automaton.trie.goto_table.shape
+        self._title(f"2) Matriz goto em numpy ({rows} estados × σ = {sigma}; - = indefinida)")
+        print(report.goto_matrix().to_string())
+
+        self._title("3) Ligações de falha e de saída, em largura (BFS)")
+        print(report.failures(trace.failure).to_string())
+        print(f"\nOrdem de saída da fila: {trace.bfs_order}")
         print(f"Passos de falha na construção: {stats.failure_steps}")
 
-        self._title("2) Busca passo a passo")
-        steps = automaton.step_by_step(sample.text)
-        print(report.trace(steps).to_string())
+        self._title("4) Autômato final")
+        print(report.states().to_string())
 
-        self._title("3) Ocorrências")
-        matches = [m for step in steps for m in step.matches]
-        print(report.matches(matches).to_string(index=False))
+        self._title("5) Busca passo a passo")
+        print(report.trace(trace.search).to_string())
+
+        self._title("6) Ocorrências")
+        print(report.matches(trace.matches).to_string(index=False))
         return 0
 
     def search(self, args: argparse.Namespace) -> int:
@@ -65,7 +74,7 @@ class CommandLineApp:
     def analyse(self, args: argparse.Namespace) -> int:
         analyzer = ComplexityAnalyzer(repeats=1 if args.rapida else 3)
         scale = 10 if args.rapida else 1
-        columns = ["n", "padrões", "m", "estados", "z", "ops_total", "ops/(n+m+z)",
+        columns = ["n", "padrões", "m", "estados", "σ", "z", "ops_total", "ops/(n+m+z)",
                    "construção_ms", "busca_ms"]
 
         experiments = [
@@ -97,7 +106,7 @@ class CommandLineApp:
         sub = parser.add_subparsers(title="comandos")
 
         example = sub.add_parser("exemplo", help="exemplo passo a passo (padrão)")
-        example.add_argument("--amostra", choices=sorted(SAMPLES), default="classico")
+        example.add_argument("--amostra", choices=sample_keys(), default="classico")
         example.set_defaults(handler=self.example)
 
         search = sub.add_parser("buscar", help="busca padrões em um texto")

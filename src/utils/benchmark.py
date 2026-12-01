@@ -10,7 +10,8 @@ from __future__ import annotations
 
 import time
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import astuple, dataclass
+from typing import ClassVar
 
 import numpy as np
 import pandas as pd
@@ -28,6 +29,33 @@ class LinearFit:
     r2: float
 
 
+@dataclass(frozen=True, slots=True)
+class Measurement:
+    """Resultado de um caso. ``COLUMNS`` dá o nome de cada campo na tabela."""
+
+    n: int
+    patterns: int
+    m: int
+    states: int
+    sigma: int
+    z: int
+    build_ops: int
+    search_ops: int
+    search_failures: int
+    total_ops: int
+    ratio: float
+    build_ms: float
+    search_ms: float
+
+    COLUMNS: ClassVar[tuple[str, ...]] = (
+        "n", "padrões", "m", "estados", "σ", "z", "ops_construção", "ops_busca",
+        "falhas_busca", "ops_total", "ops/(n+m+z)", "construção_ms", "busca_ms",
+    )
+
+    def to_row(self) -> tuple:
+        return astuple(self)
+
+
 class ComplexityAnalyzer:
     """Executa experimentos variando n, m e z separadamente."""
 
@@ -36,10 +64,9 @@ class ComplexityAnalyzer:
         self._repeats = repeats
 
     # Medição de um caso --------------------------------------------------
-    def measure(self, patterns: Sequence[str], text: str) -> dict[str, float]:
-        automaton = AhoCorasick(patterns)
-
+    def measure(self, patterns: Sequence[str], text: str) -> Measurement:
         build_start = time.perf_counter()
+        automaton = AhoCorasick(patterns)
         stats = automaton.build()
         build_ms = (time.perf_counter() - build_start) * 1e3
 
@@ -49,23 +76,25 @@ class ComplexityAnalyzer:
         automaton.search(text, counter)
 
         n, m, z = len(text), stats.pattern_length, counter.matches
-        # Construção: m caracteres inseridos + uma visita BFS por estado + passos de falha.
-        build_ops = m + stats.states + stats.failure_steps
+        # Construção: m caracteres inseridos + leitura das linhas da matriz
+        # na BFS (estados · σ) + passos de falha.
+        build_ops = m + stats.table_scan + stats.failure_steps
         total_ops = build_ops + counter.total
-        return {
-            "n": n,
-            "padrões": len(patterns),
-            "m": m,
-            "estados": stats.states,
-            "z": z,
-            "ops_construção": build_ops,
-            "ops_busca": counter.total,
-            "falhas_busca": counter.failure_steps,
-            "ops_total": total_ops,
-            "ops/(n+m+z)": total_ops / (n + m + z),
-            "construção_ms": build_ms,
-            "busca_ms": search_ms,
-        }
+        return Measurement(
+            n=n,
+            patterns=len(patterns),
+            m=m,
+            states=stats.states,
+            sigma=stats.alphabet_size,
+            z=z,
+            build_ops=build_ops,
+            search_ops=counter.total,
+            search_failures=counter.failure_steps,
+            total_ops=total_ops,
+            ratio=total_ops / (n + m + z),
+            build_ms=build_ms,
+            search_ms=search_ms,
+        )
 
     @staticmethod
     def _timed_search(automaton: AhoCorasick, text: str) -> float:
@@ -74,14 +103,25 @@ class ComplexityAnalyzer:
             pass
         return (time.perf_counter() - start) * 1e3
 
+    @staticmethod
+    def to_frame(measurements: Sequence[Measurement]) -> pd.DataFrame:
+        return pd.DataFrame([m.to_row() for m in measurements], columns=Measurement.COLUMNS)
+
+    @staticmethod
+    def unique_in_order(items: Sequence[str]) -> list[str]:
+        """Remove repetidos mantendo a primeira ocorrência (numpy, sem dict/set)."""
+        if not items:
+            return []
+        _, first_index = np.unique(np.asarray(items), return_index=True)
+        return [items[i] for i in np.sort(first_index).tolist()]
+
     # Experimentos --------------------------------------------------------
     def vary_text_length(
         self, lengths: Sequence[int], pattern_count: int = 100
     ) -> pd.DataFrame:
         """n cresce, padrões fixos: o custo deve crescer linearmente em n."""
         patterns = self._generator.patterns(pattern_count)
-        rows = [self.measure(patterns, self._generator.text(n)) for n in lengths]
-        return pd.DataFrame(rows)
+        return self.to_frame([self.measure(patterns, self._generator.text(n)) for n in lengths])
 
     def vary_pattern_count(
         self, counts: Sequence[int], text_length: int = 100_000
@@ -92,11 +132,11 @@ class ComplexityAnalyzer:
         recortados do texto sempre ocorrem.
         """
         text = self._generator.text(text_length)
-        rows = []
+        measurements = []
         for k in counts:
             sampled = self._generator.patterns_from_text(text, k)
-            rows.append(self.measure(list(dict.fromkeys(sampled)), text))
-        return pd.DataFrame(rows)
+            measurements.append(self.measure(self.unique_in_order(sampled), text))
+        return self.to_frame(measurements)
 
     def vary_occurrences(
         self, depths: Sequence[int], text_length: int = 20_000
@@ -107,8 +147,9 @@ class ComplexityAnalyzer:
         o termo O(z) domina o custo.
         """
         text = "a" * text_length
-        rows = [self.measure(["a" * j for j in range(1, k + 1)], text) for k in depths]
-        return pd.DataFrame(rows)
+        return self.to_frame(
+            [self.measure(["a" * j for j in range(1, k + 1)], text) for k in depths]
+        )
 
     # Resumo --------------------------------------------------------------
     @staticmethod
