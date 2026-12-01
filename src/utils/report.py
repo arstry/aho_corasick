@@ -18,7 +18,7 @@ class AutomatonReport:
     def describe_state(self, state_id: int | None) -> str:
         if state_id is None:
             return "-"
-        label = self._trie.state(state_id).label
+        label = self._trie.label(state_id)
         return f'{state_id} "{label}"' if label else f"{state_id} ε"
 
     def states(self) -> pd.DataFrame:
@@ -28,7 +28,7 @@ class AutomatonReport:
             rows.append(
                 {
                     "estado": state.id,
-                    "prefixo": state.label or "ε",
+                    "prefixo": self._trie.label(state.id) or "ε",
                     "prof.": state.depth,
                     "goto": ", ".join(f"{c}→{t}" for c, t in state.transitions.items()) or "-",
                     "falha": self.describe_state(state.fail) if state.id else "-",

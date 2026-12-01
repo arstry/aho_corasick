@@ -15,7 +15,7 @@ class Trie:
     """
 
     def __init__(self, patterns: Iterable[str] = ()) -> None:
-        self._states: list[State] = [State(id=ROOT, depth=0, label="")]
+        self._states: list[State] = [State(id=ROOT, depth=0)]
         self._patterns: list[str] = []
         for pattern in patterns:
             self.insert(pattern)
@@ -31,7 +31,7 @@ class Trie:
             if next_id is None:
                 next_id = len(self._states)
                 self._states.append(
-                    State(id=next_id, depth=current.depth + 1, label=current.label + char)
+                    State(id=next_id, depth=current.depth + 1, parent=current.id, char=char)
                 )
                 current.transitions[char] = next_id
             current = self._states[next_id]
@@ -47,6 +47,18 @@ class Trie:
 
     def state(self, state_id: int) -> State:
         return self._states[state_id]
+
+    def label(self, state_id: int) -> str:
+        """Prefixo representado pelo estado, subindo até a raiz. Custo O(profundidade).
+
+        Uso apenas para exibição: o algoritmo nunca precisa do prefixo.
+        """
+        chars: list[str] = []
+        state = self._states[state_id]
+        while state.parent is not None:
+            chars.append(state.char)
+            state = self._states[state.parent]
+        return "".join(reversed(chars))
 
     @property
     def root(self) -> State:
